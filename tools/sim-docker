@@ -10,6 +10,7 @@ usage() {
   cat <<'HELP'
 Usage: tools/sim-docker COMMAND [ARGS...]
   up            Build and start headless MuJoCo + ROS; wait for clock health
+  gui           Linux only: like up, but also opens the MuJoCo viewer window
   build         Build the native-architecture workstation image
   down          Stop/remove this checkout's simulation container
   logs          Show recent logs; add --follow to keep streaming
@@ -54,6 +55,18 @@ fi
 run_in_sim() { "${COMPOSE[@]}" exec -T simulation kart-entrypoint "$@"; }
 case "$command_name" in
   up) "${COMPOSE[@]}" up --build --detach --wait --wait-timeout 90 simulation ;;
+  gui)
+    if [[ "$(uname -s)" != Linux ]]; then
+      echo 'gui is Linux-only (Docker Desktop on macOS cannot open host windows).' >&2
+      exit 2
+    fi
+    if [[ -z "${DISPLAY:-}" || ! -d /tmp/.X11-unix ]]; then
+      echo 'No X11 display found. Run from a desktop session (X11 or XWayland).' >&2
+      exit 1
+    fi
+    KART_SIM_RENDERING=true KART_HOST_UID=$(id -u) KART_HOST_GID=$(id -g) "${COMPOSE[@]}" \
+      -f "$ROOT/deploy/compose/workstation-gui.linux.yaml" \
+      up --build --detach --wait --wait-timeout 90 simulation ;;
   build) "${COMPOSE[@]}" build simulation ;;
   down) "${COMPOSE[@]}" down ;;
   logs) "${COMPOSE[@]}" logs --tail 100 "$@" simulation ;;

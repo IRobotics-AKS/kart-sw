@@ -1,0 +1,17 @@
+# Linux-only overlay: lets the local simulator open the MuJoCo viewer window.
+# Used by `tools/sim-docker gui`; never targets the kart/Jetson.
+# The container draws through the host's X11 socket (works under XWayland).
+# Rendering is software (Mesa llvmpipe), so no GPU runtime is required.
+# XWayland/X11 only admits the desktop user, so the container runs as that uid.
+services:
+  simulation:
+    user: "${KART_HOST_UID:?}:${KART_HOST_GID:?}"
+    # X11 MIT-SHM frame transfer needs the host IPC namespace.
+    ipc: host
+    environment:
+      HOME: /tmp
+      XDG_CACHE_HOME: /tmp/.cache
+      DISPLAY: ${DISPLAY:-:0}
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
