@@ -70,6 +70,32 @@ Services: `sim/pause` (std_srvs/SetBool) and `sim/reset` (std_srvs/Trigger) ✅.
 Not on any list yet: wheel speed (encoders), brake pressure, battery (BMS), RC input.
 Debug only: control's pure pursuit currently publishes a lookahead `Path` for visualization.
 
+## Perception (proposed)
+
+A design proposal, not a team decision.
+
+```
+OAK-D S2 ─┐                 ┌─> edge_detector (front) ──┐
+OAK-1 L ──┼─> camera drivers┼─> edge_detector (left)  ──┼─> track_builder ─> perception/track ─────> planning
+OAK-1 R ──┘  (depthai-ros)  └─> edge_detector (right) ──┘        ^
+                │                                                └── localization/odometry
+                └─ front depth / on-camera NN ─> obstacle_detector ─> perception/obstacles ──> planning
+```
+
+| Node | In | Out | Runs on |
+|---|---|---|---|
+| camera drivers ×3 | — | `sensors/cameras/<cam>/color/image_raw`, `camera_info` (+ front depth) | Jetson (depthai-ros) |
+| edge_detector ×3 (one program, three copies) | that camera's image + camera_info | `perception/<cam>/edges`: ground edge points in `base_link` (PointCloud2) | Jetson |
+| obstacle_detector | front image + depth | `perception/obstacles` (vision_msgs/Detection3DArray) | OAK-D's AI chip + thin node on the Jetson |
+| track_builder | 3 edge topics + odometry | `perception/track`: left/right boundaries + centerline (custom msg) | Jetson |
+
+- edge_detector: finds edges in its image and uses the camera mount (TF) to turn pixels into ground points.
+- track_builder: merges all three cameras and uses odometry to keep points lined up as the kart moves.
+- Planning reads only `perception/track` and `perception/obstacles`, never images.
+- Sim: MuJoCo renders the images, and the same nodes run on them. Until perception works, the sim can publish the true edges on `perception/track`.
+- Open: what the edges look like (lines/cones/barriers), classical CV or a neural net, whether there are obstacles, and the `perception/track` message.
+- Build order: front camera + classical edges in the sim → side cameras + track_builder → obstacles.
+
 ## Blockers
 
 - Issue #3: the command format (torque/speed/throttle?) and whether the Jetson commands the VESCs directly or through the MCU. Everything after control waits on it.
