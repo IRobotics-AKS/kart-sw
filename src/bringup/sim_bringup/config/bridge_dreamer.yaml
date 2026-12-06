@@ -1,0 +1,20 @@
+# Synthetic simulation fixture: not physical calibration or MCU limits.
+/**:
+  ros__parameters:
+    actuator_adapter: dreamer
+    body: chassis
+    accelerometer: imu_accel
+    gyro: imu_gyro
+    world_frame: sim_world
+    body_frame: base_link
+    imu_frame: imu_link
+    accel_noise_std: 0.02
+    gyro_noise_std: 0.001
+    start_paused: false
+    command_timeout_s: 0.25
+    wall_timeout_s: 0.5
+    imu_rate_hz: 100.0
+    truth_rate_hz: 50.0
+    feedback_rate_hz: 50.0
+    ideal_rate_hz: 50.0
+    publish_ideal_odometry: false

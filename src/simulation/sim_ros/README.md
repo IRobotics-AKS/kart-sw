@@ -143,3 +143,55 @@ rendering, calibrated dynamics, Docker deployment or physical stopping.
 Implementation references: [MuJoCo sensors](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor-accelerometer),
 [MuJoCo object velocity](https://mujoco.readthedocs.io/en/stable/APIreference/APIfunctions.html#mj-objectvelocity),
 and [Jazzy rclpy node/timer API](https://github.com/ros2/rclpy/blob/jazzy/rclpy/rclpy/node.py).
+
+## Dreamer ROS adapter
+
+Select `actuator_adapter: dreamer` using `bridge_dreamer.yaml`. The adapter loads
+an explicit kart MJCF, validates its actuator semantics, and adds a synthetic IMU
+at the chassis/rear-axle origin in memory. It neither modifies the source model
+nor provides track composition, control policies, or a speed loop.
+
+Inside the existing simulation image (or an equivalently installed ROS workspace):
+
+```bash
+ros2 launch sim_bringup simulation.launch.py namespace:=kart \
+  model:=/opt/kart/venv/share/sim/models/dreamer/kart.xml \
+  config_file:=/opt/kart/install/sim_bringup/share/sim_bringup/config/bridge_dreamer.yaml
+# In another shell in the same ROS environment:
+ros2 run sim_ros send_kart --steering-angle-rad 0.1 --axle-torque-nm 10 --brake 0 \
+  --duration 2 --ros-args -r __ns:=/kart
+```
+
+`send_kart` is a finite test publisher, not a control policy. It observes clock and
+session, stops on session changes, and relies on bridge expiration for delivery
+loss. The bridge rejects out-of-range commands rather than clipping them.
+
+| Relative topic | Type | Contract / QoS |
+| --- | --- | --- |
+| `sim/kart_command` | `interfaces/msg/SimKartCommand` | Complete steering target (rad), rear axle torque (Nm), normalized model brake; reliable/volatile/depth 1 |
+| `sim/actuator_feedback` | `sensor_msgs/msg/JointState` | Simulated left/right steering and rear axle positions (rad), velocities (rad/s); effort empty; sensor-data QoS |
+| `sim/ideal/odometry` | `nav_msgs/msg/Odometry` | Optional ideal test fixture; reliable/volatile/depth 1; disabled by default |
+
+All stamps use the physics snapshot time. Joint feedback is modeled state, not
+physical measurement. IMU uses its site axes; odometry pose is in `world_frame`,
+twist at the body origin in `body_frame`. Ideal odometry has exact-state zero
+covariance and never represents an estimator. No TF is published. Explicitly set
+`publish_ideal_odometry: true` to create the fixture; remap/configure a consumer
+only for a deliberate ideal-feedback test. The adapter never publishes
+`localization/odometry` or `vehicle/command` by default.
+
+`imu_rate_hz`, `truth_rate_hz`, `feedback_rate_hz`, and `ideal_rate_hz` are positive
+and bounded by the physics rate. Publication occurs on physics steps, rounded up
+to the next step when periods are not integer multiples of the timestep. `/clock`
+is published every step and as a heartbeat during pause. Pausing suppresses sensor
+publication; reset clears publication schedules and publishes the t=0 sample.
+Topic parameters are `imu_topic`, `truth_topic`, `feedback_topic`, `ideal_topic`,
+and `command_topic`; standard ROS remapping also works. All configuration is
+startup-only. Keep only one owner for each measurement/state topic.
+
+Session/validity/sequence rules are identical to the effort fixture. On timeout,
+pause or reset, all model inputs become zero: straight steering target, zero drive,
+zero brake. This is not a guaranteed stop. Reset restores the MJCF starting state;
+it does not coordinate downstream fusion/controller queues. The physical MCU and
+its monotonic watchdog, transport (CAN remains undecided), and braking are outside
+this interface. See [ROS architecture and Docker handoff](../../../docs/ros-structure.md).

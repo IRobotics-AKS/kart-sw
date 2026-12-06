@@ -1,10 +1,44 @@
 # Finalized project structure: kart monorepo
 
+## ROS-only simulation integration and branch handoff (2026-11-24)
+
+This branch is scoped to simulation-owned ROS endpoints and the minimal MuJoCo
+adapter needed by them. `SimKartCommand` is a separate simulation-only contract
+for steering angle, axle torque, and modeled brake input. The existing effort
+fixture is preserved. Dreamer publishes synthetic IMU, evaluation truth, and
+modeled joint feedback; explicitly enabled ideal odometry is a test fixture, not
+sensor fusion. See the [bridge runbook](../src/simulation/sim_ros/README.md).
+
+Control-policy, perception, localization, planning, vehicle-manager, hardware and
+MCU/CAN implementations are unchanged. The current pure-pursuit ROS node still
+publishes only a debug lookahead: it cannot drive the new command subscriber
+without separate controller-interface work. No speed loop is added here. The
+previous native pursuit demo remains isolated and is not the ROS control stack.
+GNSS/camera measurement simulation is deferred; no placeholder publishers exist.
+
+The deferred service architecture, centerline/planner boundary, random-track PR
+dependency, and branch-resume instructions are recorded in the
+[Docker handoff](docker-deployment.md#ros-only-simulation-integration-and-branch-handoff-2026-11-24).
+
+## Native kart viewer and track demo (2026-11-24)
+
+The workstation launcher now defaults to a native MuJoCo viewer with the merged
+Dreamer kart and Purdue RTK world (`simulation/worlds/track_world.xml`). It derives
+a centerline from the surveyed edges and runs the shared pure-pursuit library
+for repeated laps. This explicitly uses ideal MuJoCo truth and a simulation-only
+proportional axle-torque speed loop; it is not the ROS estimator/controller/manager
+pipeline. Model parameters remain unvalidated for physical operation. The native
+process uses MuJoCo time and wall-clock pacing, publishes no ROS topics, and
+starts no hardware path. `tools/sim-docker up --headless` retains the original
+Docker ROS bridge fixture with `/clock`; Docker CLI commands still target only
+`workstation-local.yaml`. See [run instructions](../deploy/README.md).
+
+
 ## Local Mac workstation simulation (2026-11-24)
 
 The user confirmed the real Jetson Orin Nano is on the kart. The current Docker
 work is exclusively a portable local workstation workflow, including other team
-members' Apple Silicon and Intel Macs. `tools/sim-docker` selects only
+members' Apple Silicon and Intel Macs. `tools/sim-docker up --headless` selects only
 `deploy/compose/workstation-local.yaml`: headless MuJoCo plus the ROS bridge in
 one native-architecture CPU container with localhost-only ROS. There is no
 connection to the Jetson or physical command path. Jetson live/remote-simulation

@@ -9,7 +9,10 @@ COMPOSE=(docker compose --project-name "$PROJECT"
 usage() {
   cat <<'HELP'
 Usage: tools/sim-docker COMMAND [ARGS...]
-  up            Build and start headless MuJoCo + ROS; wait for clock health
+  up [ARGS...]  Open the native kart viewer and drive the Purdue track
+  drive [ARGS]  Same demo; --headless --duration 330 checks laps without a window
+  up --headless Build/start the original headless Docker ROS bridge demo
+  setup-viewer  Create .venv-viewer and install the native simulator dependencies
   build         Build the native-architecture workstation image
   down          Stop/remove this checkout's simulation container
   logs          Show recent logs; add --follow to keep streaming
@@ -25,15 +28,47 @@ Usage: tools/sim-docker COMMAND [ARGS...]
   config        Render Compose configuration without contacting the daemon
   doctor        Show Docker/Compose versions and daemon availability
 
-Docker Desktop must be running on Macs. No host ROS or Python installation is
-required. Run from any directory. This workflow is only for local simulation;
-it does not start autonomy, connect to the Jetson, or open a graphics window.
+Viewer mode needs native Python 3.12+ and MuJoCo (run setup-viewer once).
+It uses the shared pure-pursuit algorithm with ideal simulator truth and a
+simulation-only speed loop. Close the window or Ctrl-C to stop. Pass --route CSV
+or --track MJCF to override the Purdue surveyed track. Docker Desktop is needed
+only for headless ROS/container commands. Nothing connects to the physical kart.
 HELP
 }
 
 command_name=${1:-help}
 if [[ $# -gt 0 ]]; then shift; fi
 case "$command_name" in help|-h|--help) usage; exit 0 ;; esac
+# Native OpenGL viewer: Docker Desktop has no host macOS window server.
+# Keep this before Docker probing so viewer mode needs no Docker installation.
+if [[ "$command_name" == setup-viewer ]]; then
+  if [[ $# -ne 0 ]]; then usage >&2; exit 2; fi
+  HOST_PYTHON=${KART_SIM_PYTHON:-python3.12}
+  if ! command -v "$HOST_PYTHON" >/dev/null 2>&1; then HOST_PYTHON=python3; fi
+  "$HOST_PYTHON" -c 'import sys; assert sys.version_info >= (3, 12), "Python 3.12+ is required"'
+  "$HOST_PYTHON" -m venv "$ROOT/.venv-viewer"
+  "$ROOT/.venv-viewer/bin/python" -m pip install "$ROOT/simulation"
+  exit
+fi
+if [[ "$command_name" == up && "${1:-}" == --headless ]]; then
+  shift
+  if [[ $# -ne 0 ]]; then echo 'up --headless takes no extra arguments; use drive --headless for lap tests.' >&2; exit 2; fi
+elif [[ "$command_name" == up || "$command_name" == drive ]]; then
+  VIEWER_ENV=${KART_SIM_VENV:-$ROOT/.venv-viewer}
+  if [[ ! -x "$VIEWER_ENV/bin/python" && -z "${KART_SIM_VENV:-}" ]]; then VIEWER_ENV="$ROOT/.venv"; fi
+  if [[ ! -x "$VIEWER_ENV/bin/python" ]] || ! "$VIEWER_ENV/bin/python" -c 'import mujoco, numpy; assert mujoco.__version__ == "3.16.0"' >/dev/null 2>&1; then
+    echo 'Native MuJoCo 3.16.0 is required. Run tools/sim-docker setup-viewer first.' >&2
+    exit 1
+  fi
+  LAUNCHER="$VIEWER_ENV/bin/python"
+  HEADLESS=false
+  for arg in "$@"; do [[ "$arg" != --headless ]] || HEADLESS=true; done
+  if [[ "$(uname -s)" == Darwin && "$HEADLESS" == false ]]; then
+    LAUNCHER="$VIEWER_ENV/bin/mjpython"
+  fi
+  export PYTHONPATH="$ROOT/simulation/src:$ROOT/src/autonomy/control${PYTHONPATH:+:$PYTHONPATH}"
+  exec "$LAUNCHER" -m sim.pursuit_demo "$@"
+fi
 if ! [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
   echo 'KART_SIM_PROJECT must use lowercase letters, digits, underscores or hyphens.' >&2
   exit 2

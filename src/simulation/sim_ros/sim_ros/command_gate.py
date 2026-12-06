@@ -5,11 +5,12 @@ import uuid
 
 
 class CommandGate:
-    def __init__(self, simulation, command_timeout_s, wall_timeout_s, *, monotonic=time.monotonic):
+    def __init__(self, simulation, command_timeout_s, wall_timeout_s, *, monotonic=time.monotonic, apply=None):
         for value in (command_timeout_s, wall_timeout_s):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError("command and wall timeouts must be finite and positive")
         self.sim = simulation
+        self.apply = apply or simulation.set_efforts
         self.max_validity_ns = round(command_timeout_s * 1e9)
         if self.max_validity_ns < 1:
             raise ValueError("command timeout must be at least one nanosecond")
@@ -44,7 +45,7 @@ class CommandGate:
         if not 0 < validity_ns <= self.max_validity_ns or now_ns >= stamp_ns + validity_ns:
             return "invalid validity duration or expired command"
         try:
-            self.sim.set_efforts(names, efforts)
+            self.apply(names, efforts)
         except ValueError as error:
             return str(error)
         self.last_sequence = sequence
@@ -66,4 +67,4 @@ class CommandGate:
         else:
             # The passive viewer can change data.ctrl during sync. Only the
             # validated command is allowed to reach the next physics step.
-            self.sim.set_efforts(self._names, self._efforts)
+            self.apply(self._names, self._efforts)

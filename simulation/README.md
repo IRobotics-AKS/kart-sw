@@ -1,5 +1,12 @@
 # sim
 
+The merged Dreamer kart and Purdue survey world also support a native pure-pursuit
+lap demo: `./tools/sim-docker up` from the repository root. See the
+[workstation runbook](../deploy/README.md) for setup and its explicit ideal-feedback,
+simulation-only speed-loop assumptions. `sim.pursuit_demo` imports the shared
+control algorithm; the base `sim.runtime` remains independent of control and ROS.
+
+
 Standalone ROS-independent MuJoCo runtime. It loads MJCF, steps and resets the
 simulation, samples a co-located accelerometer/gyro with reproducible Gaussian
 noise, exposes evaluation truth, and applies explicit bounded joint motor efforts.
@@ -26,7 +33,7 @@ implement timing, arming, speed control or braking. The ROS bridge owns freshnes
 session and sequence checking before calling it. Reset restores initial model
 state, zeros controls and restarts the random seed.
 
-MJCF worlds/geometry remain caller supplied. The real Dreamer model, sensor
-calibration, GNSS/camera simulation and physical actuator semantics are pending.
+MJCF worlds/geometry remain caller supplied. The Dreamer CAD model is present; calibrated dynamics, sensor calibration,
+GNSS/camera simulation and physical actuator semantics remain pending.
 See the [ROS bridge runbook](../src/simulation/sim_ros/README.md) for launch commands
 and the full measurement/command contract.

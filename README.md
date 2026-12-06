@@ -7,21 +7,23 @@ A MuJoCo runtime and ROS bridge now run a synthetic test body, publish clock/IMU
 truth, and accept simulation-only joint efforts. See the [bridge runbook](src/simulation/sim_ros/README.md)
 for build and launch commands. Calibrated kart dynamics, production command
 contracts, autonomy integration and firmware remain pending. Autonomy/hardware
-launch are still guarded. This is not a simulated or real autonomous kart yet.
+launch are still guarded. The native kart lap demo below uses ideal simulator
+feedback; it does not validate the full autonomy stack.
 
 ## Run the workstation simulator
 
-Install/open Docker Desktop, then run from the repository root:
+With the local Python/MuJoCo environment ready, run from the repository root:
 
 ```bash
 ./tools/sim-docker up
-./tools/sim-docker smoke
-./tools/sim-docker down
+# Close the viewer or press Ctrl-C to stop.
 ```
 
-This runs the headless test simulator and ROS bridge locally on Apple Silicon or
-Intel Macs. It does not connect to the real Jetson on the kart. See
-[workstation setup](deploy/README.md) for commands, testing and limitations.
+This opens the native MuJoCo viewer and drives the Dreamer kart around the Purdue
+surveyed track using shared pure pursuit with explicit ideal simulator feedback.
+Run `./tools/sim-docker setup-viewer` once if Python/MuJoCo is not installed in a
+local environment. The original Docker ROS bridge is available with
+`./tools/sim-docker up --headless`. See the [workstation runbook](deploy/README.md).
 
 ## Layout
 

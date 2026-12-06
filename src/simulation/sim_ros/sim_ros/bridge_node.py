@@ -12,12 +12,13 @@ from rclpy.qos import (
 )
 from nav_msgs.msg import Odometry
 from rosgraph_msgs.msg import Clock as ClockMessage
-from sensor_msgs.msg import Imu
+from sensor_msgs.msg import Imu, JointState
 from std_srvs.srv import SetBool, Trigger
 from std_msgs.msg import String
-from interfaces.msg import SimActuatorCommand
+from interfaces.msg import SimActuatorCommand, SimKartCommand
 
 from sim.runtime import Simulation
+from sim.dreamer import DreamerSimulation
 from sim_ros.messages import clock_message, imu_message, truth_message
 from sim_ros.command_gate import CommandGate
 
@@ -63,20 +64,37 @@ class SimBridge(Node):
         rendering = self._parameter("rendering", False)
         command_timeout = self._parameter("command_timeout_s", float("nan"))
         wall_timeout = self._parameter("wall_timeout_s", float("nan"))
-        self.sim = Simulation(model, body=body, accelerometer=accel, gyro=gyro,
+        adapter = self._parameter("actuator_adapter", "effort")
+        if adapter not in ("effort", "dreamer"):
+            raise ValueError("actuator_adapter must be effort or dreamer")
+        self.dreamer = adapter == "dreamer"
+        runtime = DreamerSimulation if self.dreamer else Simulation
+        self.sim = runtime(model, body=body, accelerometer=accel, gyro=gyro,
                               accel_noise_std=accel_std, gyro_noise_std=gyro_std,
                               seed=seed, timestep=None if timestep == 0.0 else timestep)
-        self.commands = CommandGate(self.sim, command_timeout, wall_timeout)
+        self.commands = CommandGate(self.sim, command_timeout, wall_timeout,
+                                    apply=self.sim.set_controls if self.dreamer else None)
+        self.publish_periods = {}
+        self.next_publish = {}
+        for name, default in (("imu", 100.0), ("truth", 50.0), ("feedback", 50.0), ("ideal", 50.0)):
+            rate = self._parameter(name + "_rate_hz", default)
+            if not math.isfinite(rate) or rate <= 0 or rate > 1 / self.sim.timestep:
+                raise ValueError(name + "_rate_hz must be positive and no faster than physics")
+            self.publish_periods[name] = 1 / rate
+        ideal_enabled = self._parameter("publish_ideal_odometry", False)
         period = self.sim.timestep / factor
         if not math.isfinite(period) or period < 1e-9:
             raise ValueError("requested timer period must be at least one nanosecond")
         clock_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                                durability=DurabilityPolicy.VOLATILE)
         self.clock_pub = self.create_publisher(ClockMessage, "/clock", clock_qos)
-        self.imu_pub = self.create_publisher(Imu, "sensors/imu/data", qos_profile_sensor_data)
+        self.imu_pub = self.create_publisher(Imu, self._parameter("imu_topic", "sensors/imu/data"), qos_profile_sensor_data)
         self.truth_pub = self.create_publisher(
-            Odometry, "sim/ground_truth/odometry", qos_profile_sensor_data)
-        self.create_subscription(SimActuatorCommand, "sim/actuator_command",
+            Odometry, self._parameter("truth_topic", "sim/ground_truth/odometry"), qos_profile_sensor_data)
+        self.ideal_pub = self.create_publisher(Odometry, self._parameter("ideal_topic", "sim/ideal/odometry"), clock_qos) if ideal_enabled else None
+        self.feedback_pub = self.create_publisher(JointState, self._parameter("feedback_topic", "sim/actuator_feedback"), qos_profile_sensor_data) if self.dreamer else None
+        self.create_subscription(SimKartCommand if self.dreamer else SimActuatorCommand,
+                                 self._parameter("command_topic", "sim/kart_command" if self.dreamer else "sim/actuator_command"),
                                  self._command, clock_qos)
         session_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                                  durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -92,10 +110,8 @@ class SimBridge(Node):
             self.viewer = self.sim.open_viewer()
         self._publish()
         self._publish_session()
-        self.get_logger().info(
-            "MuJoCo bridge: clock, IMU, evaluation truth and simulation-only joint efforts. "
-            "No physical commands, GNSS, cameras, TF or estimated odometry.")
-        self.get_logger().info(f"Simulation motors (index, min, max, unit): {self.sim.actuators}")
+        self.get_logger().info(f"MuJoCo bridge adapter={adapter}; ideal fixture={ideal_enabled}. No physical command path.")
+        self.get_logger().info(f"Simulation actuator bounds/units: {self.sim.actuators}")
         if model == "demo":
             self.get_logger().warning("Using synthetic falling-box fixture; this is not a kart model.")
         if accel_std == 0 or gyro_std == 0:
@@ -115,9 +131,25 @@ class SimBridge(Node):
     def _publish(self):
         sample = self.sim.snapshot
         self.clock_pub.publish(clock_message(sample))
-        self.imu_pub.publish(imu_message(sample, self.imu_frame,
-                                         self.sim.accel_noise_std, self.sim.gyro_noise_std))
-        self.truth_pub.publish(truth_message(sample, self.world_frame, self.body_frame))
+        def due(name):
+            if sample.time_s + 1e-9 < self.next_publish.get(name, 0.0):
+                return False
+            self.next_publish[name] = sample.time_s + self.publish_periods[name]
+            return True
+        if due("imu"):
+            self.imu_pub.publish(imu_message(sample, self.imu_frame,
+                                             self.sim.accel_noise_std, self.sim.gyro_noise_std))
+        if due("truth"):
+            self.truth_pub.publish(truth_message(sample, self.world_frame, self.body_frame))
+        if self.ideal_pub is not None and due("ideal"):
+            self.ideal_pub.publish(truth_message(sample, self.world_frame, self.body_frame))
+        if self.feedback_pub is not None and due("feedback"):
+            message = JointState()
+            message.header.stamp = clock_message(sample).clock
+            message.header.frame_id = self.body_frame
+            names, positions, velocities = self.sim.joint_feedback()
+            message.name, message.position, message.velocity = list(names), positions, velocities
+            self.feedback_pub.publish(message)
 
     def _tick(self):
         if self.viewer is not None:
@@ -153,6 +185,7 @@ class SimBridge(Node):
             response.message = "Pause first; stop/reset downstream consumers before resetting simulation time."
             return response
         self.sim.reset()
+        self.next_publish.clear()
         self.commands.invalidate()
         self._publish_session()
         self._restart_metrics()
@@ -173,7 +206,9 @@ class SimBridge(Node):
                 session=message.session_id, sequence=message.sequence,
                 stamp_ns=message.stamp.sec * 1_000_000_000 + message.stamp.nanosec,
                 validity_ns=message.valid_for.sec * 1_000_000_000 + message.valid_for.nanosec,
-                names=message.actuator_names, efforts=message.efforts, paused=self.paused)
+                names=["steer", "drive", "brake"] if self.dreamer else message.actuator_names,
+                efforts=[message.steering_angle_rad, message.axle_torque_nm, message.brake] if self.dreamer else message.efforts,
+                paused=self.paused)
         now = time.monotonic()
         if reason is not None and now - self._last_rejection_wall >= 1.0:
             self.get_logger().warning(f"Rejected simulation command: {reason}")

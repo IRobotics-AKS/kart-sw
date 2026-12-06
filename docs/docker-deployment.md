@@ -1,10 +1,81 @@
 # Docker deployment design
 
+## ROS-only simulation integration and branch handoff (2026-11-24)
+
+Verification: built the updated image natively on Apple Silicon (Linux arm64).
+All 15 bridge/command tests passed with real ROS; 12 core simulation tests passed.
+Two native pursuit-demo tests were explicitly skipped because the simulation
+image does not include the control package. The installed Dreamer launch passed
+clock/IMU/truth/session smoke checks, accepted the finite `send_kart` test burst,
+and published joint feedback. The temporary smoke shell needed explicit container
+stop during cleanup after its checks passed. No Intel/amd64 rebuild was run for
+this change. Scaffold and Compose configuration checks passed.
+
+
+This branch is scoped to simulation-owned ROS endpoints and the minimal MuJoCo
+adapter needed by them. `SimKartCommand` is a separate simulation-only contract
+for steering angle, axle torque, and modeled brake input. The existing effort
+fixture is preserved. Dreamer publishes synthetic IMU, evaluation truth, and
+modeled joint feedback; explicitly enabled ideal odometry is a test fixture, not
+sensor fusion. See the [bridge runbook](../src/simulation/sim_ros/README.md).
+
+Control-policy, perception, localization, planning, vehicle-manager, hardware and
+MCU/CAN implementations are unchanged. The current pure-pursuit ROS node still
+publishes only a debug lookahead: it cannot drive the new command subscriber
+without separate controller-interface work. No speed loop is added here. The
+previous native pursuit demo remains isolated and is not the ROS control stack.
+GNSS/camera measurement simulation is deferred; no placeholder publishers exist.
+
+**Resume on the Docker branch:** read AGENTS.md and these architecture/ROS/deployment
+records, then inspect the implemented interfaces. Implement scenario config and
+service orchestration separately: simulator + ROS adapter, shared autonomy image,
+optional recording, and a native viewer that displays streamed state rather than
+running another simulation. Plan a separate Jetson launch script for autonomy and
+physical adapters, gated on actually implemented hardware/configuration. Never
+launch physical actuator services in simulation. MCU transport may be CAN but is
+not selected or implemented here. Preserve the independent MCU watchdog/stopping
+boundary; container startup does not authorize motion.
+
+Initially assume an available centerline, but keep track geometry separate from
+trajectory generation so future time-optimal planning and track discovery can
+replace it. Do not implement random-track generation until its pending PR is
+reviewed/merged. New sensor models, estimators, planner and controller output are
+external dependencies, not completed work. Save this documentation with the ROS
+commit and branch from/merge that commit before starting Docker integration.
+
+
+## Native kart viewer and track demo (2026-11-24)
+
+The workstation launcher now defaults to a native MuJoCo viewer with the merged
+Dreamer kart and Purdue RTK world (`simulation/worlds/track_world.xml`). It derives
+a centerline from the surveyed edges and runs the shared pure-pursuit library
+for repeated laps. This explicitly uses ideal MuJoCo truth and a simulation-only
+proportional axle-torque speed loop; it is not the ROS estimator/controller/manager
+pipeline. Model parameters remain unvalidated for physical operation. The native
+process uses MuJoCo time and wall-clock pacing, publishes no ROS topics, and
+starts no hardware path. `tools/sim-docker up --headless` retains the original
+Docker ROS bridge fixture with `/clock`; Docker CLI commands still target only
+`workstation-local.yaml`. See [run instructions](../deploy/README.md).
+
+
+## Native viewer verification (2026-11-24)
+
+On this Apple Silicon Mac, the native viewer launched through the workstation
+wrapper and ran an eight-second timed GUI smoke successfully. A 330-second
+headless integration test completed two Purdue track laps with maximum
+cross-track error below 1 m, then verified reset and renewed motion. Twelve
+simulation tests and five wrapper tests passed. The combined control/simulation
+pytest run passed all 85 tests (plus 12 subtests); an OpenGL scene preview confirmed
+the kart, surveyed edges and centerline render together. Compose isolation, deployment
+templates, and scaffold checks passed. Native Intel Mac/Linux GUI runs and new
+remote CI runs have not been performed. The Docker image was not rebuilt for
+this native viewer change; the earlier Docker results below remain historical.
+
 ## Local Mac workstation simulation (2026-11-24)
 
 The user confirmed the real Jetson Orin Nano is on the kart. The current Docker
 work is exclusively a portable local workstation workflow, including other team
-members' Apple Silicon and Intel Macs. `tools/sim-docker` selects only
+members' Apple Silicon and Intel Macs. `tools/sim-docker up --headless` selects only
 `deploy/compose/workstation-local.yaml`: headless MuJoCo plus the ROS bridge in
 one native-architecture CPU container with localhost-only ROS. There is no
 connection to the Jetson or physical command path. Jetson live/remote-simulation

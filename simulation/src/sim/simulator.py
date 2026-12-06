@@ -6,11 +6,14 @@ so there is one copy of it. Run from the repository root:
     .venv/bin/python simulation/src/sim/simulator.py
 """
 import pathlib
+import sys
 
 import mujoco
 import mujoco.viewer
 
 MODEL = pathlib.Path(__file__).resolve().parents[2] / "models" / "dreamer" / "kart.xml"
+if not MODEL.is_file():
+    MODEL = pathlib.Path(sys.prefix) / "share/sim/models/dreamer/kart.xml"
 
 
 def load(path=MODEL):

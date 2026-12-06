@@ -28,7 +28,7 @@ jobs:
 
       - name: Test MuJoCo runtime and command validity
         run: |
-          PYTHONPATH=simulation/src /tmp/kart-import/bin/python -m unittest discover -s simulation/tests -v
+          PYTHONPATH=simulation/src:src/autonomy/control /tmp/kart-import/bin/python -m unittest discover -s simulation/tests -v
           PYTHONPATH=simulation/src:src/simulation/sim_ros /tmp/kart-import/bin/python -m unittest discover -s src/simulation/sim_ros/tests -v
       - name: Smoke-test installed simulator assets outside checkout
         run: |

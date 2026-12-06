@@ -42,7 +42,7 @@ class Simulation:
             model_path = str(files("sim").joinpath("assets/bridge_demo.xml"))
         if not model_path or not Path(model_path).is_file():
             raise ValueError("model must name an MJCF file, or explicitly select 'demo'")
-        self.model = mujoco.MjModel.from_xml_path(model_path)
+        self.model = self._load_model(model_path)
         if timestep is not None:
             if not math.isfinite(timestep) or timestep <= 0:
                 raise ValueError("timestep must be finite and positive")
@@ -65,6 +65,9 @@ class Simulation:
         self.gyro_noise_std = gyro_noise_std
         self._seed = seed
         self.reset()
+
+    def _load_model(self, path):
+        return mujoco.MjModel.from_xml_path(path)
 
     def _actuators(self):
         """Accept only unit-gear joint motors with effort limits containing zero.

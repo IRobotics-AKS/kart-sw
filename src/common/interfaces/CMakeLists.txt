@@ -6,7 +6,7 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(builtin_interfaces REQUIRED)
 
 # The production actuator/status contract remains unresolved.
-set(interface_files "msg/SimActuatorCommand.msg")
+set(interface_files "msg/SimActuatorCommand.msg" "msg/SimKartCommand.msg")
 if(interface_files)
   rosidl_generate_interfaces(${PROJECT_NAME} ${interface_files}
     DEPENDENCIES builtin_interfaces)

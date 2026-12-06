@@ -1,5 +1,75 @@
 # ROS 2 structure and interface contract
 
+## Simulation ROS boundary (2026-11-24)
+
+Solid simulation endpoints below are implemented; the other subsystem boxes
+identify ownership and proposed integration, not runnable nodes on this branch.
+
+```mermaid
+flowchart LR
+  subgraph Simulation[Simulation ROS integration]
+    M[MuJoCo Dreamer] --> S[Synthetic IMU publisher]
+    M --> F[Modeled joint feedback publisher]
+    M --> T[Evaluation truth publisher]
+    M --> I[Optional ideal odometry fixture]
+    M --> CLOCK[/clock]
+    C[SimKartCommand subscriber and validity gate] --> M
+  end
+  S -->|sensors/imu/data| L[External sensor fusion]
+  F -->|sim/actuator_feedback| L
+  CAMERA[Future simulated or physical cameras] --> P[External perception]
+  GNSS[Future simulated or physical GNSS] --> L
+  P -->|Boundaries and obstacles: contract pending| PLAN[External trajectory provider / planner]
+  CENTER[Available centerline initially] --> PLAN
+  L -->|localization/odometry| CTRL[Existing control policy]
+  L --> PLAN
+  PLAN -->|planning/trajectory: contract pending| CTRL
+  I -. Explicit test input selection .-> CTRL
+  CTRL -. Command output not implemented .-> SELECT[External command selection / adapter]
+  SELECT -->|sim/kart_command in simulation| C
+  SELECT -. Physical deployment only .-> HW[Future physical actuator bridge]
+  HW <-. CAN candidate; protocol undecided .-> MCU[MCU with independent monotonic watchdog]
+  MCU --> ACT[Physical actuators]
+  STOP[Independent stopping hardware] --> ACT
+  T --> E[Evaluation / recording]
+  L --> E
+```
+
+| Stream | Publisher → subscriber | Status / contract |
+| --- | --- | --- |
+| `/clock` | MuJoCo bridge → simulation participants | Clock; reliable, volatile, depth 1 |
+| `sensors/imu/data` | Bridge → fusion | Imu; sensor-data QoS; synthetic noise, no orientation estimate |
+| `sim/ground_truth/odometry` | Bridge → evaluation | Odometry; sensor-data QoS; never silently fed back |
+| `sim/ideal/odometry` | Explicit fixture → test consumer | Odometry; reliable, volatile, depth 1; off by default |
+| `sim/actuator_feedback` | Dreamer bridge → test/fusion consumers | JointState; sensor-data QoS; modeled joint positions/velocities |
+| `sim/kart_command` | External test/command source → Dreamer bridge | SimKartCommand; reliable, volatile, depth 1 |
+| `sim/actuator_command` | Test effort source → effort fixture | Existing SimActuatorCommand; mutually exclusive with Dreamer adapter |
+| Camera/GNSS measurements | Future sensor models/drivers → perception/fusion | Not implemented by this change |
+| Perception outputs | Perception → mapping/planning | External work; custom message contracts not invented here |
+| `localization/odometry` | Fusion → policy/planning | External nav_msgs/Odometry; bridge does not own estimator TF |
+| `planning/trajectory`, `control/request`, `vehicle/command`, `vehicle/status` | Planning/control/manager/physical integration | Production contracts remain pending |
+
+The bridge implements no perception/fusion subscribers just to expose topic names.
+Runtime details, units, frames, parameters, reset behavior and CLI commands are
+in the [bridge runbook](../src/simulation/sim_ros/README.md). Physical MCU transport
+and supervision remain independent. The [Docker handoff](docker-deployment.md)
+records the next branch's scope and unresolved dependencies.
+
+
+## Native kart viewer and track demo (2026-11-24)
+
+The workstation launcher now defaults to a native MuJoCo viewer with the merged
+Dreamer kart and Purdue RTK world (`simulation/worlds/track_world.xml`). It derives
+a centerline from the surveyed edges and runs the shared pure-pursuit library
+for repeated laps. This explicitly uses ideal MuJoCo truth and a simulation-only
+proportional axle-torque speed loop; it is not the ROS estimator/controller/manager
+pipeline. Model parameters remain unvalidated for physical operation. The native
+process uses MuJoCo time and wall-clock pacing, publishes no ROS topics, and
+starts no hardware path. `tools/sim-docker up --headless` retains the original
+Docker ROS bridge fixture with `/clock`; Docker CLI commands still target only
+`workstation-local.yaml`. See [run instructions](../deploy/README.md).
+
+
 ## Implemented simulation bridge (2026-11-24)
 
 The user requested a runnable simulation bridge and explicitly selected a
@@ -23,7 +93,7 @@ simulation-only command topic is specified in the bridge runbook.
 
 ## Local workstation transport
 
-`tools/sim-docker` runs the simulator/bridge and ROS CLI in the same container,
+`tools/sim-docker up --headless` runs the simulator/bridge and ROS CLI in the same container,
 with localhost-only discovery and no external network. This is local workstation
 simulation, not a workstation-to-Jetson ROS graph. See [setup](../deploy/README.md).
 

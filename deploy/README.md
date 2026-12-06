@@ -1,5 +1,57 @@
 # Workstation simulation and deployment
 
+## Kart viewer and pure pursuit (default)
+
+```bash
+./tools/sim-docker setup-viewer  # once, if no compatible local environment exists
+./tools/sim-docker up
+```
+
+`up` opens the native MuJoCo viewer, loads the Dreamer kart on
+`simulation/worlds/track_world.xml` (Purdue RTK survey), and repeatedly drives a
+centerline derived from its two surveyed edges. The camera follows the kart.
+Close the window or press Ctrl-C to stop; this is a foreground process.
+`down` controls Docker containers, not this native viewer.
+
+Python 3.12+ is required. `setup-viewer` creates `.venv-viewer` and installs the
+standalone simulation package. The launcher uses `.venv-viewer`, falling back to
+an existing `.venv` with MuJoCo 3.16.0; `KART_SIM_VENV` can select another environment.
+On macOS it uses `mjpython`; on Linux it uses Python with a working desktop display.
+No Docker or host ROS is needed for this viewer mode. Source and assets are read
+from this checkout, so source changes take effect on the next launch.
+
+This is an explicit **ideal-feedback simulation demo**. It calls the same pure
+pursuit library in `src/autonomy/control` with MuJoCo truth, and implements a
+simulation-only proportional speed loop (15 Nm per m/s speed error) driving the
+existing MJCF axle-torque actuator. The default reference is 3 m/s, reduced for
+curvature. Geometry and actuator bounds come from the model, including its
+existing placeholders. This does not validate localization, the ROS control
+pipeline, physical actuator limits, or real braking. No ROS topics or hardware
+commands are published; time is MuJoCo simulation time, paced by a monotonic wall
+clock for display. The separate ROS bridge workflow below publishes `/clock`.
+
+The track's missing `line_robot.xml` include is replaced in memory by the Dreamer
+kart. Track degree angles are converted to match the kart's radian compiler.
+The original world and kart files remain unchanged. White lines show surveyed
+edges; yellow shows the derived driving route. The kart starts at the track's
+`start_pose`. Closing and reopening starts a fresh simulation with zero controls.
+A viewer reset also restores the route start and clears controller/lap timing.
+
+```bash
+./tools/sim-docker drive --headless --duration 330  # repeat-lap check, no window
+./tools/sim-docker up --duration 30                # timed viewer run
+./tools/sim-docker up --route /path/to/route.csv    # optional explicit closed route
+```
+
+An explicit CSV uses `x_m,y_m,speed_mps`, metres in the track world frame
+(X east, Y north), and repeats its first point at the end. The demo spawns at its
+first sample facing the next. `--track` accepts a world with the same surveyed
+`line0_*`, `line1_*`, and `start_pose` conventions. Pure pursuit receives a
+forward lap that wraps across the finish line; its shared open-route API is
+unchanged. Invalid tracking terminates the demo and clears controls.
+
+## Headless Docker ROS bridge
+
 The local Docker workflow runs **MuJoCo and its ROS 2 Jazzy bridge on a developer's
 computer**. The real Jetson Orin Nano stays on the kart; this workflow does not
 connect to it or configure its operating system, containers, sensors or actuators.
@@ -14,11 +66,11 @@ The current demo is a synthetic test body, not a calibrated autonomous kart.
 3. From the repository root:
 
 ```bash
-./tools/sim-docker up
+./tools/sim-docker up --headless
 ./tools/sim-docker smoke
 ```
 
-`up` builds the image and starts the simulator in the background, waiting for a
+`up --headless` builds the image and starts the simulator in the background, waiting for a
 ROS clock heartbeat. The first build downloads ROS and dependencies and takes
 longer; subsequent builds reuse Docker's cache. No native ROS, Python virtualenv,
 Ubuntu VM setup, NVIDIA runtime, or per-user environment file is required.
@@ -30,8 +82,8 @@ same commands. Host operating system, CPU and network restrictions still need
 validation on each team's machines; see the verification record below.
 
 This is **headless simulation**: no graphics window opens. Inspect ROS data/logs
-with the commands below. Desktop rendering/XQuartz, remote Jetson simulation,
-perception GPU pipelines and full autonomy are outside this workstation setup.
+with the commands below. The native viewer above is separate from this bridge fixture. Remote Jetson
+simulation, perception GPU pipelines and full ROS autonomy remain outside this setup.
 
 ## Everyday commands
 
@@ -63,7 +115,7 @@ an explicit name. Do not reuse a name for two running checkouts. Unrelated `.env
 files and the old Jetson/live template settings are not loaded.
 
 Source is copied and built into the image. After changing Python, messages,
-MJCF or configuration, rerun `up` to rebuild/recreate it. `exec` commands use the
+MJCF or configuration, rerun `up --headless` to rebuild/recreate it. `exec` commands use the
 installed build; there are no hidden host virtualenv or source bind mounts.
 No host files are created by the container. Logs and runtime state are ephemeral;
 `down` removes the container, and the next start has a new command session.
@@ -74,7 +126,7 @@ For a model committed under `simulation/` or a configuration installed by
 ```bash
 KART_SIM_MODEL=/opt/kart/simulation/models/example.xml \
 KART_SIM_CONFIG=/opt/kart/install/sim_bringup/share/sim_bringup/config/example.yaml \
-  ./tools/sim-docker up
+  ./tools/sim-docker up --headless
 ```
 
 Those example files are placeholders; add the actual model/config first. Use the

@@ -37,7 +37,8 @@ the Jetson/OAK pipeline. This is not a decision to permanently exclude it.
 
 - Top Kart Dreamer chassis.
 - TRAMPA VESC 75/300 MkIV controllers; quantity and actuator roles remain unknown.
-- MCU supervisor is proposed; its model and transport are not selected.
+- The user confirmed an MCU is present (2026-11-24). Its model and protocol are
+  unspecified; CAN is a candidate transport, not a finalized choice.
 - Motors, steering actuation, brake actuation, encoders, battery/BMS, power
   distribution, and independent emergency-stop hardware remain unspecified.
 

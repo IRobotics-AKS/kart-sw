@@ -20,5 +20,6 @@ setup(
     entry_points={"console_scripts": [
         "sim_bridge = sim_ros.bridge_node:main",
         "send_efforts = sim_ros.send_efforts:main",
+        "send_kart = sim_ros.send_efforts:kart_main",
     ]},
 )

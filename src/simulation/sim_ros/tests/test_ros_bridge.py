@@ -119,5 +119,61 @@ class RosBridgeTests(unittest.TestCase):
                 stamp(seconds)
 
 
+
+class DreamerRosTests(RosBridgeTests):
+    def setUp(self):
+        from rclpy.context import Context
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.parameter import Parameter
+        from rclpy.node import Node
+        from sim.simulator import MODEL
+        self.context = Context()
+        self.rclpy.init(context=self.context)
+        values = dict(use_sim_time=True, model=str(MODEL), body='chassis',
+                      actuator_adapter='dreamer', accel_noise_std=0.02, gyro_noise_std=0.001,
+                      command_timeout_s=0.25, wall_timeout_s=0.5, publish_ideal_odometry=True)
+        self.bridge = self.Bridge(context=self.context, namespace='bridge_test',
+                                 parameter_overrides=[Parameter(k, value=v) for k, v in values.items()])
+        self.observer = Node('observer', context=self.context, namespace='bridge_test')
+        self.executor = SingleThreadedExecutor(context=self.context)
+        self.executor.add_node(self.bridge)
+        self.executor.add_node(self.observer)
+
+    def test_real_command_subscription_and_parameter_guard(self):
+        from interfaces.msg import SimKartCommand
+        from sensor_msgs.msg import JointState
+        from nav_msgs.msg import Odometry
+        from rclpy.qos import qos_profile_sensor_data
+        from sim_ros.messages import stamp
+        feedback, ideal = [], []
+        self.observer.create_subscription(JointState, 'sim/actuator_feedback', feedback.append, qos_profile_sensor_data)
+        self.observer.create_subscription(Odometry, 'sim/ideal/odometry', ideal.append, 1)
+        pub = self.observer.create_publisher(SimKartCommand, 'sim/kart_command', 1)
+        self.until(lambda: pub.get_subscription_count() and feedback and ideal)
+        self.assertEqual(feedback[-1].name, ['front_left_steer', 'front_right_steer', 'rear_axle_spin'])
+        self.assertEqual(ideal[-1].header.frame_id, 'sim_world')
+        self.bridge.timer.cancel()
+        msg = SimKartCommand()
+        msg.stamp = stamp(self.bridge.sim.snapshot.time_s)
+        msg.session_id = self.bridge.commands.session
+        msg.sequence = 1
+        msg.valid_for.nanosec = 100_000_000
+        msg.steering_angle_rad, msg.axle_torque_nm, msg.brake = 0.1, 10.0, 0.2
+        pub.publish(msg)
+        self.until(lambda: self.bridge.commands.last_sequence == 1)
+        self.assertEqual(tuple(self.bridge.sim.data.ctrl), (0.1, 10.0, 0.2))
+        for _ in range(51):
+            self.bridge._tick()
+        self.assertTrue((self.bridge.sim.data.ctrl == 0).all())
+        old_session = self.bridge.commands.session
+        self.bridge.commands.invalidate()
+        self.assertNotEqual(old_session, self.bridge.commands.session)
+        pub.publish(msg)
+        for _ in range(5):
+            self.executor.spin_once(timeout_sec=0.02)
+        self.assertEqual(self.bridge.commands.last_sequence, -1)
+        self.assertTrue((self.bridge.sim.data.ctrl == 0).all())
+
+
 if __name__ == "__main__":
     unittest.main()

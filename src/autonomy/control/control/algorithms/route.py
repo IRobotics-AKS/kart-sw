@@ -61,18 +61,22 @@ def parse_route(lines: list[str], source: str = "<route>") -> list[PathSample]:
     header = tuple(field.strip().lower() for field in rows[0].split(","))
     if header != EXPECTED_HEADER:
         raise RouteError(
-            f"{source}: expected header {','.join(EXPECTED_HEADER)}, got {rows[0]!r}")
+            f"{source}: expected header {','.join(EXPECTED_HEADER)}, got {rows[0]!r}"
+        )
 
     samples: list[PathSample] = []
     for number, row in enumerate(rows[1:], start=2):
         fields = [field.strip() for field in row.split(",")]
         if len(fields) != 3:
             raise RouteError(
-                f"{source}: line {number} has {len(fields)} fields, expected 3: {row!r}")
+                f"{source}: line {number} has {len(fields)} fields, expected 3: {row!r}"
+            )
         try:
             x, y, speed = (float(field) for field in fields)
         except ValueError as error:
-            raise RouteError(f"{source}: line {number} is not numeric: {row!r}") from error
+            raise RouteError(
+                f"{source}: line {number} is not numeric: {row!r}"
+            ) from error
         if not all(math.isfinite(value) for value in (x, y, speed)):
             raise RouteError(f"{source}: line {number} is not finite: {row!r}")
         if speed < 0.0:
@@ -80,11 +84,14 @@ def parse_route(lines: list[str], source: str = "<route>") -> list[PathSample]:
             # tracker refuses negative references anyway. Fail here, where the
             # line number is still known, rather than at the first control step.
             raise RouteError(
-                f"{source}: line {number} has negative speed {speed}; reverse is unspecified")
+                f"{source}: line {number} has negative speed {speed}; reverse is unspecified"
+            )
         samples.append(PathSample(x_m=x, y_m=y, speed_mps=speed))
 
     if len(samples) < 2:
-        raise RouteError(f"{source}: a route needs at least two samples, got {len(samples)}")
+        raise RouteError(
+            f"{source}: a route needs at least two samples, got {len(samples)}"
+        )
     return samples
 
 
@@ -104,5 +111,6 @@ def load_route_csv(path: str | Path) -> list[PathSample]:
 
 def route_length_m(samples: list[PathSample]) -> float:
     """Total polyline length, for logging what was loaded."""
-    return sum(math.hypot(b.x_m - a.x_m, b.y_m - a.y_m)
-               for a, b in zip(samples, samples[1:]))
+    return sum(
+        math.hypot(b.x_m - a.x_m, b.y_m - a.y_m) for a, b in zip(samples, samples[1:])
+    )
