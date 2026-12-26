@@ -1,97 +1,177 @@
 # ROS 2 architecture
 
-One autonomy stack runs against either MuJoCo or the [physical Dreamer](physical-kart.md).
-**Deployment chooses the environment. Adapters implement the hardware abstraction
-layer (HAL).** Autonomy consumes measurements and requests motion through the same
-ROS interfaces in either environment.
+The same autonomy packages run on a workstation or the Jetson. Launch one set
+of adapters for the environment. MuJoCo supplies simulated measurements and
+receives simulated commands. On the [physical kart](physical-kart.md), the
+Jetson receives MCU measurements over CAN and camera streams from the OAKs.
 
-## How the environment is selected
+## ROS package map
 
-At startup, [deployment configuration](docker-deployment.md) selects the services.
-ROS launch starts the nodes inside each service. The target combinations are:
+This diagram shows **all 12 packages with a `package.xml` under `src/`**.
+Arrows follow direct project dependencies from the consuming package to the
+package it requires. The diagram covers dependencies between local packages.
+External ROS dependencies and separately built firmware are omitted.
 
-| Mode | Workstation | Jetson | ROS time for autonomy | Command destination |
-| --- | --- | --- | --- | --- |
-| Local simulation | MuJoCo, `sim_ros`, autonomy | Unused | MuJoCo `/clock` | Workstation MuJoCo |
-| Distributed simulation | MuJoCo, `sim_ros` | Autonomy only | Workstation `/clock` | Workstation MuJoCo |
-| Live | Optional monitoring | Autonomy, `sensor_drivers`, `vehicle_bridge` | System time | Physical MCU |
-
-- [autonomy_bringup](../src/bringup/autonomy_bringup/launch/autonomy.launch.py) owns shared autonomy and vehicle management.
-- [sim_bringup](../src/bringup/sim_bringup/launch/simulation.launch.py) starts `sim_bridge` and requires `use_sim_time=true`.
-- [hardware_bringup](../src/bringup/hardware_bringup/launch/hardware.launch.py) owns physical integration and rejects simulation time.
-
-Only simulation bringup currently launches a working adapter. Autonomy and
-hardware launch files still stop with scaffold errors. The distributed and live
-deployments are targets. There is no runtime HAL selector or enforced Jetson
-mode lock today.
-
-### How to identify the active source
-
-For example, the estimator subscribes to `sensors/imu/data`. In simulation,
-`sim_bridge` publishes it. In live operation, a BNO055 driver or normalization
-node would publish it. The estimator has no environment switch.
-
-From a sourced ROS shell in the same deployment, inspect the graph using the
-default namespace:
-
-```sh
-ros2 node list
-ros2 topic info /kart/sensors/imu/data --verbose
-ros2 node info /kart/sim_bridge
+```mermaid
+flowchart LR
+    subgraph launch["src/bringup"]
+        SB["sim_bringup"]
+        AB["autonomy_bringup"]
+        HB["hardware_bringup"]
+    end
+    subgraph simulation["src/simulation"]
+        S["sim_ros"]
+    end
+    subgraph autonomy["src/autonomy"]
+        P["perception"]
+        L["localization"]
+        T["planning"]
+        C["control"]
+    end
+    subgraph system["src/system"]
+        V["vehicle_manager"]
+    end
+    subgraph common["src/common"]
+        I["interfaces"]
+        D["description"]
+    end
+    subgraph hardware["src/hardware"]
+        B["mcu_bridge"]
+    end
+    SB --> S
+    AB --> P & L & T & C & V & D & I
+    HB --> B
+    S & P & L & T & C & V & B --> I
 ```
 
-Check the publisher name, namespace, type and QoS. The last command applies
-to simulation. Expect one publisher for each required measurement. If both
-sources appear, treat the deployment as misconfigured. ROS subscribers can
-receive data from both compatible publishers on a shared topic.
+`interfaces` defines messages. `description` owns nominal geometry and frames.
+Neither is a running node. `sim_ros` wraps the standalone Python package
+[sim](../simulation/src/sim/), which stays outside the ROS build.
 
-Use relative names under a configurable namespace (initially `/kart`). Keep
-`/clock` global. Node names help diagnose a running graph. They provide no
-authorization. Set `use_sim_time` to choose a time source only.
+[mcu_bridge](../src/hardware/mcu_bridge/) is the Jetson-side adapter for
+MCU telemetry. Its module and manifest are installable. The CAN receiver and
+ROS node remain to be implemented. MCU peripheral drivers belong in firmware.
+Devices connected directly to the Jetson can use external ROS drivers.
+The initial planner can load a surveyed track without a separate mapping
+package. Keep track geometry separate from trajectory generation in `planning`.
 
-### Mode isolation requirements
+## Who chooses the topic source?
 
-Select a single environment before launch. Keep simulation and live deployments
-in separate ROS domains for discovery isolation. Exclude the physical bridge
-and actuator device access from both simulation modes. On Jetson, prevent a
-previous live deployment from remaining active during simulation. Require a
-disarmed restart when changing modes. Never redirect commands automatically
-when a publisher disappears.
+For `/kart/sensors/imu/data`, the choice happens when the deployment starts.
 
-## Shared autonomy graph
+| Layer | Simulation | Live target |
+| --- | --- | --- |
+| Docker Compose selects a service | `simulation` | `hardware` |
+| ROS launch selects nodes and configuration | `sim_bringup` starts `sim_bridge` from `sim_ros` | `hardware_bringup` will start the node provided by `mcu_bridge` |
+| The adapter publishes `sensor_msgs/Imu` | Synthetic IMU from MuJoCo | MCU sample received over CAN, assuming an MCU-connected IMU |
+| Autonomy subscribes | `localization` | `localization` |
 
-The diagram shows the target flow for one selected environment. Mapping is a
-proposed responsibility that can initially be served by surveyed track data.
-Boxes describe responsibilities and may span multiple nodes.
+The hardware abstraction layer (HAL) is the common ROS contract implemented
+by the adapters. The bringup packages configure the nodes that implement it.
+Each node creates its own publishers and subscriptions. Launch can change
+topic names with namespaces and remappings. If two compatible publishers
+share a topic, a subscriber can receive both. ROS has no automatic preference
+for simulated or physical data. Enforce one source per measurement at launch
+and verify it with [topic inspection](development.md#inspect-the-ros-graph).
+
+### Why use bringup packages?
+
+Each Compose service can run a command directly. Here it runs
+`ros2 launch <package> <launch-file>`. The package installs the launch file
+and configuration and declares the dependencies needed by that service.
+This lets developers use the same launch command outside Docker and build
+just one component with `colcon build --packages-up-to <package>`.
+
+A **Docker service** runs a container. A **ROS service** is a request/response
+operation such as `/kart/sim/reset`. The launch packages run neither a
+permanent routing process nor a server of their own.
+
+| ROS package | Compose service | Launch file and role |
+| --- | --- | --- |
+| [sim_bringup](../src/bringup/sim_bringup/) | `simulation` | `simulation.launch.py` validates the model, parameter file and clock, then starts `sim_bridge`. |
+| [hardware_bringup](../src/bringup/hardware_bringup/) | `hardware` | `hardware.launch.py` reserves configuration for the MCU bridge and direct device drivers. It rejects simulation time and currently blocks startup. |
+| [autonomy_bringup](../src/bringup/autonomy_bringup/) | `autonomy` | `autonomy.launch.py` groups perception, localization, planning, control, vehicle management and the robot description. Startup is guarded pending integration. |
+
+## Runtime data flow
+
+Arrows here show the **target message flow**. Repeated names refer to the
+same component. In simulation, follow every `sim_ros` path. In live mode,
+follow the camera, GNSS and `mcu_bridge` paths instead. The drawing
+omits readiness checks on odometry and trajectory for clarity.
 
 ```mermaid
 flowchart TB
-    IO["Selected adapter set"] -->|Camera streams| P["Perception"]
-    IO -->|IMU, GNSS and encoders| L["State estimation"]
+    subgraph inputs["Selected measurement sources"]
+        CAM["sim_ros or OAK driver"]
+        G["sim_ros or GNSS adapter"]
+        MCU["Live MCU with RTOS"] -->|CAN telemetry| F["mcu_bridge"]
+        SIM["sim_ros"]
+    end
+    CAM -->|Images and calibration| P["perception"]
+    G -->|GNSS fix| L["localization"]
+    F & SIM -->|IMU and encoders| L
     P -.->|Optional visual observations| L
-    P -->|Track boundaries| M["Mapping"]
-    L --> M
-    M -->|Track geometry| T["Trajectory generation"]
-    P -->|Obstacles| T
-    L -->|Estimated pose and velocity| T
-    L -->|Estimated pose and velocity| C["Control"]
-    T -->|Timed trajectory| C
-    C -->|Motion request| V["Vehicle manager"]
-    IO -->|Status and brake feedback| V
-    V -->|Selected command| IO
+    P -->|Track boundaries and obstacles| T["planning"]
+    L -->|localization/odometry| T
+    L -->|localization/odometry| C["control"]
+    T -->|planning/trajectory| C
+    C -->|control/request| V["vehicle_manager"]
+    F & SIM -->|Status and brake pressure| V
+    V -->|vehicle/command| A{"Deployment selects one"}
+    A -->|Simulation| S["sim_ros"]
+    A -->|Live| B["mcu_bridge"]
+    S --> M["MuJoCo"]
+    B -->|Command protocol TBD| U["Live MCU with RTOS"]
 ```
 
-- **Perception** extracts observations from the front and side cameras. Only
-  observations with a defined estimator model feed localization.
-- **Localization** estimates pose and velocity. Control consumes this estimate
-  directly so it can track a trajectory between planner updates.
-- **Mapping and planning** separate track geometry from the desired path and
-  speed profile. An initial surveyed centerline can replace online mapping.
-- **Control** tracks the trajectory using estimated motion. Keep algorithms
-  independent of ROS callbacks, MuJoCo, device SDKs and MCU protocols.
-- **Vehicle manager** checks input freshness, calibration, transforms, state
-  validity and vehicle feedback before selecting an eligible command source.
-  The environment is already fixed by deployment.
+The diamond represents a launch choice. There is no runtime router.
+`control` tracks the trajectory against the latest estimated motion, so it
+can update independently of `planning`. A surveyed centerline can supply the
+initial track geometry. Perception can later supply observations with a
+defined frame and uncertainty.
+
+## Environment selection and supervision
+
+The [deployment matrix](docker-deployment.md#deployment-matrix) maps these
+target modes to Compose files. The current local Docker fixture only runs
+`sim_bringup`.
+
+| Deployment | Bringup packages | Clock | Command destination |
+| --- | --- | --- | --- |
+| Workstation simulation | `sim_bringup` and `autonomy_bringup` on workstation | MuJoCo `/clock` | Workstation MuJoCo |
+| Distributed simulation | `sim_bringup` on workstation, `autonomy_bringup` on Jetson | Workstation `/clock` | Workstation MuJoCo |
+| Live | `hardware_bringup` and `autonomy_bringup` on Jetson | System time | Physical MCU |
+
+`use_sim_time` selects the clock only. Simulation deployments must exclude
+the physical bridge and physical command access, including on the Jetson.
+
+### Two finite state machines
+
+| Owner | Decisions | Inputs |
+| --- | --- | --- |
+| `vehicle_manager` on the autonomy host | ROS readiness, operating state and eligible command source | Fresh estimates, valid trajectory, required sensors, transforms, authorization, controller requests and vehicle status |
+| MCU running its RTOS | Physical arming, command acceptance, watchdog and limit enforcement | Local feedback, current session, command freshness and hardware faults |
+
+The proposed ROS sequence is initializing → disarmed → ready → autonomous.
+Entering autonomous operation requires explicit authorization and confirmed
+arming. Faults inhibit normal requests. Explicit recovery returns to disarmed.
+The MCU can reject a request independently. Neither FSM replaces independent
+stopping hardware. Simulation needs modeled status to test the manager.
+
+### From MCU measurement to ROS topic
+
+For an MCU-connected IMU, the RTOS driver samples the BNO055 and records
+acquisition time. The MCU transmits the sample over CAN. The Jetson bridge
+decodes it, converts time and axes, and publishes `sensors/imu/data`.
+In simulation, `sim_ros` publishes the same topic. `localization` keeps the
+same subscription. The exact MCU sensor assignments remain provisional.
+
+CAN is the planned transport for MCU telemetry. Define frame IDs, encoding,
+scales, rates, sequence checks, timestamp conversion and timeout behavior
+before implementing the bridge. The command protocol and location of any
+low-level loops remain open. CAN frames stay outside autonomy.
+
+Use relative names under a configurable namespace (default `/kart`) and keep `/clock` global.
 
 ## Target ROS interfaces
 
@@ -102,21 +182,24 @@ on their semantics. The table includes proposed topics.
 
 | Relative topic | Publisher → consumers | Payload |
 | --- | --- | --- |
-| `sensors/imu/data` | IMU adapter → localization | `sensor_msgs/Imu`, m/s² and rad/s |
-| `sensors/gnss/fix` | GNSS adapter → localization | `sensor_msgs/NavSatFix`, degrees, altitude in m and fix status |
-| `sensors/encoders/steering` | Feedback adapter → localization | Angle in rad, reference and gearing pending |
-| `sensors/encoders/drive` | Feedback adapter → localization | Angular velocity in rad/s, shaft reference pending |
-| `sensors/brake/pressure` | Feedback adapter → manager | Pressure in Pa, reference and validity pending |
-| `sensors/cameras/<role>/color/image_raw` | Camera adapter → perception | `sensor_msgs/Image` |
-| `sensors/cameras/<role>/color/camera_info` | Camera adapter → perception | `sensor_msgs/CameraInfo` matching image, frame and calibration |
-| `perception/track_boundaries` | Perception → mapping | Timestamped boundary observations |
-| `perception/obstacles` | Perception → planning | Obstacle observations with frame and validity |
-| `localization/odometry` | Localization → mapping, planning, control | `nav_msgs/Odometry`, pose, twist and covariance |
-| `mapping/track` | Map provider → planning | Track geometry in a declared frame |
-| `planning/trajectory` | Planner → control | Ordered samples, frame, timing, speed in m/s and expiry |
-| `control/request` | Control → manager | Requested actuator targets |
-| `vehicle/command` | Manager → selected command adapter | Selected targets, generation time, session, sequence and validity duration |
-| `vehicle/status` | Selected adapter → manager | Session, accepted sequence, arming, faults, limiting and feedback validity |
+| `sensors/imu/data` | IMU adapter → `localization` | `sensor_msgs/Imu`, m/s² and rad/s |
+| `sensors/gnss/fix` | GNSS adapter → `localization` | `sensor_msgs/NavSatFix`, degrees, altitude in m and fix status |
+| `sensors/encoders/steering` | Feedback adapter → `localization` | Angle in rad, reference and gearing pending |
+| `sensors/encoders/drive` | Feedback adapter → `localization` | Angular velocity in rad/s, shaft reference pending |
+| `sensors/brake/pressure` | Feedback adapter → `vehicle_manager` | Pressure in Pa, reference and validity pending |
+| `sensors/cameras/<role>/color/image_raw` | Camera adapter → `perception` | `sensor_msgs/Image` |
+| `sensors/cameras/<role>/color/camera_info` | Camera adapter → `perception` | `sensor_msgs/CameraInfo` matching image, frame and calibration |
+| `perception/track_boundaries` | `perception` → `planning` | Timestamped boundary observations |
+| `perception/obstacles` | `perception` → `planning` | Obstacle observations with frame and validity |
+| `localization/odometry` | `localization` → `planning`, `control`, `vehicle_manager` | `nav_msgs/Odometry`, pose, twist and covariance |
+| `planning/trajectory` | `planning` → `control`, `vehicle_manager` | Ordered samples, frame, timing, speed in m/s and expiry |
+| `control/request` | `control` → `vehicle_manager` | Requested actuator targets |
+| `vehicle/command` | `vehicle_manager` → selected command adapter | Selected targets, generation time, session, sequence and validity duration |
+| `vehicle/status` | Selected adapter → `vehicle_manager` | Session, accepted sequence, arming, faults, limiting and feedback validity |
+
+If a separate map provider becomes necessary, reserve `mapping/track` for
+track geometry in a declared frame. The initial planner can load surveyed
+geometry directly.
 
 Camera roles are `front`, `side_left` and `side_right`. Bind each to a stable
 device ID. Define stereo or depth streams separately if needed. The two side
@@ -126,8 +209,8 @@ cameras have no established stereo calibration.
 and brake semantics before defining the shared command. A topic remap cannot
 convert torque into speed or modeled damping into physical brake pressure.
 A future simulation adapter must translate the agreed command explicitly.
-The live bridge owns translation to the MCU protocol. Neither transport nor a
-physical speed loop has been selected.
+The live bridge owns translation to the MCU protocol. No physical speed loop
+has been specified.
 
 ## Frames, timing and validity
 

@@ -9,32 +9,37 @@ verification.
 ## Command and feedback paths
 
 This is a functional diagram. Arrows describe information or actuation flow.
-The harness, buses and controller assignments remain open.
+The MCU will support CAN. The Jetson will use CAN for MCU telemetry. Sensor
+assignments below are proposed, and GNSS attachment remains open.
 
 ```mermaid
 flowchart TB
     Cameras["Front and side cameras"] --> J["Jetson Orin Nano Super"]
-    Nav["IMU and GNSS"] --> J
-    J -->|Selected command| M["MCU"]
-    M -->|Acceptance, faults and status| J
+    G["GNSS · connection TBD"] -.->|Position fixes| J
+    I["BNO055 IMU"] --> M["MCU running RTOS"]
+    J -->|Command protocol TBD| M
+    M -->|CAN measurements and status| J
     M --> D["Drive controller"] --> DM["ME1716 motor"]
     M --> S["Steering controller"] --> SM["Steering motor"]
     M --> B["Brake actuator interface"] --> BA["Linear actuator"]
-    E["Steering and drive encoders"] --> F["Feedback acquisition TBD"]
-    P["Brake pressure and actuator position"] --> F
-    F -->|Measurements| J
+    E["Steering and drive encoders"] --> M
+    P["Brake pressure and actuator position"] --> M
+    R["RC receiver"] -.-> M
 ```
 
 The [ROS architecture](ros-structure.md) defines how these measurements reach
-autonomy. Feedback acquisition may involve the MCU or separate drivers. Confirm
-the signal owner for each channel before assigning a ROS publisher.
+autonomy. RTOS drivers timestamp samples at acquisition. The Jetson package
+[`mcu_bridge`](../src/hardware/mcu_bridge/) will translate CAN data into ROS
+measurements. OAK image streams go directly to
+the Jetson. The CAN interface hardware, bus configuration, message format,
+command path and links from the MCU to motor controllers still need definition.
 
 ## Compute, sensing and communications
 
 | Component | Role | Integration work |
 | --- | --- | --- |
 | Jetson Orin Nano Super Developer Kit | Onboard autonomy and ROS interfaces | Record installed JetPack, device mapping, power and cooling |
-| MCU | Physical command supervision and actuator communication | Identify board, firmware, transport and feedback paths |
+| MCU | Physical command supervision and actuator communication | Identify board, RTOS, CAN configuration and feedback paths |
 | Luxonis OAK-D S2 | Front camera | Select color, stereo or depth streams and calibrate |
 | Two Luxonis OAK-1 Lite cameras | Left and right views | Bind serial IDs to sides and measure each transform |
 | BNO055 Absolute Orientation IMU Fusion Breakout | Inertial measurements | Confirm wiring, output mode, axes and calibration |
@@ -44,7 +49,7 @@ the signal owner for each channel before assigning a ROS publisher.
 | [RC receiver](https://www.amazon.com/clp/B09STCQCCF) | Radio input | Confirm model, connection, authority and loss-of-signal behavior |
 | Ubiquiti equipment | Planned communications equipment | Confirm model, network role and connections |
 
-The [earlier inventory](hardware.md) mentions a ZED-F9P. Confirm the exact kit
+Earlier kit notes mention a ZED-F9P. Confirm the exact kit
 before assuming receiver capabilities. RTK correction delivery remains open.
 
 ## Actuation
