@@ -84,6 +84,8 @@ def check():
                 require(source.is_dir(), f"{image}: missing COPY source")
                 copied.update(name for name, (path, _) in manifests.items()
                               if path == source or source in path.parents)
+        require(("mcu_bridge" in copied) == (image == "hardware"),
+                f"{image}: only the hardware image must include mcu_bridge")
         require(copied == closure(target, manifests),
                 f"{image}: copied packages differ from its dependency closure")
         if image == "simulation":

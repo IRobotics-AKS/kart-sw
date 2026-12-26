@@ -15,8 +15,7 @@ EXPECTED = {
     "localization": "autonomy",
     "planning": "autonomy",
     "control": "autonomy",
-    "sensor_drivers": "hardware",
-    "vehicle_bridge": "hardware",
+    "mcu_bridge": "hardware",
     "vehicle_manager": "system",
     "autonomy_bringup": "bringup",
     "sim_bringup": "bringup",
@@ -27,7 +26,7 @@ DEPENDENCY_TAGS = {
     "buildtool_depend", "buildtool_export_depend",
 }
 EXTERNAL_DEPENDENCIES = {
-    "ament_cmake", "ament_python", "geometry_msgs", "launch", "launch_ros",
+    "ament_cmake", "geometry_msgs", "launch", "launch_ros",
     "nav_msgs", "rclpy", "rcl_interfaces", "std_srvs", "std_msgs", "builtin_interfaces",
     "robot_state_publisher", "rosgraph_msgs", "rosidl_default_generators",
     "rosidl_default_runtime", "sensor_msgs",
@@ -75,7 +74,10 @@ def imports(tree):
 
 def check():
     manifests = packages()
-    require(set(manifests) == set(EXPECTED), "ROS package set differs from the design")
+    missing = sorted(EXPECTED.keys() - manifests.keys())
+    unexpected = sorted(manifests.keys() - EXPECTED.keys())
+    require(not missing and not unexpected,
+            f"ROS package set differs from the design: missing={missing}, unexpected={unexpected}")
     for name, (path, manifest) in manifests.items():
         require(path == ROOT / "src" / EXPECTED[name] / name,
                 f"{name}: incorrect package ownership")
@@ -103,10 +105,8 @@ def check():
             "control", "vehicle_manager",
         },
         "sim_bringup": {"sim_bringup", "interfaces", "sim_ros"},
-        "hardware_bringup": {
-            "hardware_bringup", "interfaces",
-            "sensor_drivers", "vehicle_bridge",
-        },
+        "hardware_bringup": {"hardware_bringup", "interfaces", "mcu_bridge"},
+        "mcu_bridge": {"mcu_bridge", "interfaces"},
     }
     for target, expected in allowed.items():
         actual = closure(target, manifests)
@@ -124,10 +124,14 @@ def check():
             relative = path.relative_to(ROOT)
             if relative.parts[0] == "simulation":
                 forbidden = {"rclpy", "rclcpp", "sensor_msgs", "nav_msgs", "interfaces",
-                             "vehicle_bridge", "depthai", "serial", "can"}
+                             "mcu_bridge", "depthai", "serial", "can"}
+            elif relative.parts[:2] == ("src", "simulation"):
+                forbidden = {"mcu_bridge", "depthai", "serial", "can"}
+            elif relative.parts[:2] == ("src", "hardware"):
+                forbidden = {"mujoco", "sim", "sim_ros"}
             elif relative.parts[:2] in {("src", "autonomy"), ("src", "system")}:
-                forbidden = {"mujoco", "sim", "sim_ros", "vehicle_bridge",
-                             "sensor_drivers", "depthai", "serial", "can"}
+                forbidden = {"mujoco", "sim", "sim_ros", "mcu_bridge",
+                             "depthai", "serial", "can"}
                 if "algorithms" in relative.parts:
                     forbidden |= {"rclpy", "interfaces", "nav_msgs", "sensor_msgs"}
             else:
