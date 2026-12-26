@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-package_name = "vehicle_bridge"
+package_name = "mcu_bridge"
 
 setup(
     name=package_name,
@@ -15,7 +15,7 @@ setup(
     zip_safe=False,
     maintainer="Kart maintainers",
     maintainer_email="maintainers@example.invalid",
-    description="ROS to physical MCU boundary (scaffold)",
+    description="Jetson ROS 2 adapter for MCU telemetry over CAN (runtime pending).",
     license="TODO",
     entry_points={"console_scripts": []},
 )

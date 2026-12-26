@@ -33,7 +33,7 @@ local environment. The original Docker ROS bridge is available with
 | `src/common/` | Shared ROS interface and vehicle-description skeletons |
 | `src/simulation/` | ROS adapter for the standalone simulator |
 | `src/autonomy/` | Perception, localization, planning, and control |
-| `src/hardware/` | Physical sensor integration and MCU bridge |
+| `src/hardware/` | [`mcu_bridge`](src/hardware/mcu_bridge/) package for Jetson integration, CAN runtime pending |
 | `src/system/` | Vehicle readiness and command selection |
 | `src/bringup/` | Separate autonomy, simulation, and hardware launch packages |
 | `firmware/vehicle_supervisor/` | Future MCU project with its own toolchain |
@@ -49,16 +49,18 @@ python3 tools/check_deploy.py  # requires Docker Compose; no daemon needed
 
 Python packages target Python 3.12. The checks themselves work with Python 3.9+.
 See [development.md](docs/development.md) for standalone installation, scoped
-colcon builds, image inspection, validation results, and implementation steps.
+colcon builds, test commands and hardware package discovery.
 The [CI workflow](.github/workflows/scaffold.yml) runs structure, Compose, and
 standalone packaging checks.
 
 ## Project context
 
-- [Architecture and ownership](docs/architecture.md)
+- [Repository architecture and ownership](docs/architecture.md)
+- [Code structure and review standards](docs/code-standards.md)
+- [Development and VS Code setup](docs/development.md)
 - [ROS interfaces, frames, timing, and launch contracts](docs/ros-structure.md)
 - [Deployment design](docs/docker-deployment.md)
-- [Hardware inventory and unresolved integration details](docs/hardware.md)
+- [Hardware inventory and unresolved integration details](docs/physical-kart.md)
 - [Decisions and version candidates](docs/decisions.md)
 - [Agent instructions](AGENTS.md)
 

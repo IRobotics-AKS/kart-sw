@@ -193,5 +193,5 @@ Session/validity/sequence rules are identical to the effort fixture. On timeout,
 pause or reset, all model inputs become zero: straight steering target, zero drive,
 zero brake. This is not a guaranteed stop. Reset restores the MJCF starting state;
 it does not coordinate downstream fusion/controller queues. The physical MCU and
-its monotonic watchdog, transport (CAN remains undecided), and braking are outside
-this interface. See [ROS architecture and Docker handoff](../../../docs/ros-structure.md).
+its monotonic watchdog, CAN telemetry and braking are outside this interface.
+See the [ROS architecture](../../../docs/ros-structure.md).

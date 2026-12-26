@@ -1,5 +1,19 @@
 # Decisions and open questions
 
+## Jetson and MCU responsibilities (2026-12-26)
+
+Use one `mcu_bridge` package under `src/hardware/`. The MCU will support
+CAN for telemetry to the Jetson. RTOS drivers acquire MCU-connected sensors,
+and the Jetson adapter will publish their measurements on shared ROS topics.
+This keeps device protocols out of autonomy and allows MuJoCo to provide the
+same inputs. The ROS `vehicle_manager` FSM coordinates readiness and command
+selection. Physical arming and the monotonic watchdog remain with the MCU.
+
+See the [physical connections](physical-kart.md#command-and-feedback-paths)
+and the [ROS package map](ros-structure.md#ros-package-map). The hardware
+service builds `hardware_bringup`, `mcu_bridge` and `interfaces`. Direct Jetson
+devices can use external drivers. CAN decoding and the command path remain open.
+
 ## ROS-only simulation integration and branch handoff (2026-11-24)
 
 This branch is scoped to simulation-owned ROS endpoints and the minimal MuJoCo
@@ -16,9 +30,9 @@ without separate controller-interface work. No speed loop is added here. The
 previous native pursuit demo remains isolated and is not the ROS control stack.
 GNSS/camera measurement simulation is deferred; no placeholder publishers exist.
 
-The deferred service architecture, centerline/planner boundary, random-track PR
-dependency, and branch-resume instructions are recorded in the
-[Docker handoff](docker-deployment.md#ros-only-simulation-integration-and-branch-handoff-2026-11-24).
+See the [deployment matrix](docker-deployment.md#deployment-matrix) for current
+host assignments and the [ROS package map](ros-structure.md#ros-package-map)
+for package availability and dependencies.
 
 ## Native kart viewer and track demo (2026-11-24)
 
@@ -78,7 +92,7 @@ choices, and implemented/verified software.
 | Jetson on kart runs autonomy/controls | Jetson Orin Nano Super Developer Kit |
 | Google Coral | Optional / undecided; user is unsure it is needed and has no identified workload |
 | JetPack 7.x | Planned; exact release not chosen |
-| TRAMPA VESC 75/300 MkIV | Planned motor controller; number and actuator roles unknown |
+| Drive motor controller | Two candidates listed in the [actuation inventory](physical-kart.md#actuation), selection pending |
 | Controls on workstation using simulation data | Required |
 | Controls on kart's Jetson using simulation data | Required; simulated commands return to MuJoCo |
 
@@ -110,11 +124,10 @@ and must not override the current root documents or prompt creation of another r
 
 ## Recommendations still requiring hardware choices
 
-The user confirmed an MCU is present; its model and protocol remain unspecified. Separate
-upstream/downstream CAN buses are a target option; USB serial is a bench option.
-MCU model, transport, command semantics, current/steering limits, watchdog durations,
-and physical stopping sequence remain unresolved. No GPIO/CAN wiring or motor
-configuration is finalized by this software architecture.
+The kart has an MCU. Its model, RTOS, CAN interface hardware, frame layout,
+bitrate and timing remain open. Define command semantics, low-level loop
+ownership, physical limits, watchdog durations and stopping behavior before
+live integration. The MCU-to-motor-controller links are a separate decision.
 
 ## Provisional version baseline
 
@@ -143,7 +156,7 @@ References checked during the discussion:
 - [Isaac ROS release notes](https://nvidia-isaac-ros.github.io/v/release-5.0/releases/index.html)
 - [JetPack downloads](https://developer.nvidia.com/embedded/jetpack/downloads)
 - [DepthAI ROS](https://docs.luxonis.com/software-v3/depthai/ros)
-- [Planned VESC model](https://trampaboards.com/vesc-75v-300a-mkiv--300-each-p-36236.html)
+- [Previously considered VESC model](https://trampaboards.com/vesc-75v-300a-mkiv--300-each-p-36236.html)
 - [VESC CAN protocol and timeout](https://github.com/vedderb/bldc/blob/master/documentation/comm_can.md)
 - [ROS clock design](https://design.ros2.org/articles/clock_and_time.html)
 
@@ -160,8 +173,8 @@ References checked during the discussion:
 5. What motors, gear ratios, encoders, steering mechanism, battery/BMS, and
    physical current/voltage limits apply?
 6. How will mechanical braking and an independent emergency stop be actuated?
-7. Which MCU and Jetson-to-MCU transport will be used? What is the final command
-   boundary and feedback contract?
+7. Which MCU, CAN configuration and feedback encoding will be used? What is
+   the command contract and which low-level loops will run on the MCU?
 8. What operating speeds, deadlines, sensor rates, and stopping requirements must
    be met? Determine timeout values from these requirements and measurements.
 9. Which workstation OS/architectures/GPUs must support the full stack?
@@ -210,7 +223,7 @@ without changing its runtime behavior or component boundaries.
 
 Hardware update, 2026-10-24: the user supplied a parts list and explicitly
 excluded its Logitech BRIO entry. The current inventory is in
-[hardware.md](hardware.md). This resolves the previously unknown Jetson and
+[physical kart](physical-kart.md). This resolves the previously unknown Jetson and
 sensor model names, but does not confirm installation or integration testing.
 
 Scaffold update, 2026-10-24: added the standalone `simulation` Python
