@@ -10,12 +10,15 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml", "README.md"]),
     ],
-    install_requires=["setuptools"],
+    install_requires=["setuptools", "numpy"],
+    extras_require={
+        "torch": ["torch", "pillow"],
+    },
     python_requires=">=3.12",
     zip_safe=False,
     maintainer="Kart maintainers",
     maintainer_email="maintainers@example.invalid",
-    description="Perception integration and normalized outputs (scaffold)",
+    description="Perception algorithms and normalized outputs (ROS node pending)",
     license="TODO",
     entry_points={"console_scripts": []},
 )
