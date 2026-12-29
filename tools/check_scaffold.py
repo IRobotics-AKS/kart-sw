@@ -30,6 +30,7 @@ EXTERNAL_DEPENDENCIES = {
     "nav_msgs", "rclpy", "rcl_interfaces", "std_srvs", "std_msgs", "builtin_interfaces",
     "robot_state_publisher", "rosgraph_msgs", "rosidl_default_generators",
     "rosidl_default_runtime", "sensor_msgs",
+    "python3-numpy", "python3-scipy",
 }
 
 
