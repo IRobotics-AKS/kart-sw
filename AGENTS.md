@@ -1,6 +1,6 @@
 # Agent instructions for the kart project
 
-Read `docs/architecture.md`, `docs/decisions.md`, `docs/hardware.md`,
+Read `docs/architecture.md`, `docs/decisions.md`, `docs/physical-kart.md`,
 `docs/ros-structure.md`, and `docs/docker-deployment.md` before architectural work.
 These documents preserve project context across chats. Update them when the user
 changes requirements. The monorepo design supersedes the earlier multi-repo plan.
@@ -43,7 +43,7 @@ changes requirements. The monorepo design supersedes the earlier multi-repo plan
 
 ## Hardware and working practices
 
-- Hardware details and unknowns are in `docs/hardware.md`. Exclude Logitech BRIO.
+- Hardware details and unknowns are in `docs/physical-kart.md`. Exclude Logitech BRIO.
   Google Coral is optional/undecided and is not an initial runtime dependency.
 - Do not invent actuator limits, MCU choice, final transport, camera calibration,
   GNSS corrections, or real braking behavior.

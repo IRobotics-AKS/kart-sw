@@ -19,7 +19,7 @@ RUN test -f /opt/ros/jazzy/setup.bash \
 COPY --chmod=755 deploy/docker/entrypoint.sh /usr/local/bin/kart-entrypoint
 COPY --chmod=755 deploy/docker/build-workspace.sh /usr/local/bin/kart-build-workspace
 COPY src/common/interfaces /opt/kart/src/common/interfaces
-COPY src/hardware /opt/kart/src/hardware
+COPY src/hardware/mcu_bridge /opt/kart/src/hardware/mcu_bridge
 COPY src/bringup/hardware_bringup /opt/kart/src/bringup/hardware_bringup
 RUN kart-build-workspace hardware_bringup \
     && useradd --uid 10001 --user-group --create-home kart

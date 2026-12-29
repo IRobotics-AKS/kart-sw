@@ -1,6 +1,81 @@
 # Decisions and open questions
 
-Recorded: 2026-10-21; updated: 2026-10-27. The finalized project design now uses
+## Jetson and MCU responsibilities (2026-12-26)
+
+Use one `mcu_bridge` package under `src/hardware/`. The MCU will support
+CAN for telemetry to the Jetson. RTOS drivers acquire MCU-connected sensors,
+and the Jetson adapter will publish their measurements on shared ROS topics.
+This keeps device protocols out of autonomy and allows MuJoCo to provide the
+same inputs. The ROS `vehicle_manager` FSM coordinates readiness and command
+selection. Physical arming and the monotonic watchdog remain with the MCU.
+
+See the [physical connections](physical-kart.md#command-and-feedback-paths)
+and the [ROS package map](ros-structure.md#ros-package-map). The hardware
+service builds `hardware_bringup`, `mcu_bridge` and `interfaces`. Direct Jetson
+devices can use external drivers. CAN decoding and the command path remain open.
+
+## ROS-only simulation integration and branch handoff (2026-11-24)
+
+This branch is scoped to simulation-owned ROS endpoints and the minimal MuJoCo
+adapter needed by them. `SimKartCommand` is a separate simulation-only contract
+for steering angle, axle torque, and modeled brake input. The existing effort
+fixture is preserved. Dreamer publishes synthetic IMU, evaluation truth, and
+modeled joint feedback; explicitly enabled ideal odometry is a test fixture, not
+sensor fusion. See the [bridge runbook](../src/simulation/sim_ros/README.md).
+
+Control-policy, perception, localization, planning, vehicle-manager, hardware and
+MCU/CAN implementations are unchanged. The current pure-pursuit ROS node still
+publishes only a debug lookahead: it cannot drive the new command subscriber
+without separate controller-interface work. No speed loop is added here. The
+previous native pursuit demo remains isolated and is not the ROS control stack.
+GNSS/camera measurement simulation is deferred; no placeholder publishers exist.
+
+See the [deployment matrix](docker-deployment.md#deployment-matrix) for current
+host assignments and the [ROS package map](ros-structure.md#ros-package-map)
+for package availability and dependencies.
+
+## Native kart viewer and track demo (2026-11-24)
+
+The workstation launcher now defaults to a native MuJoCo viewer with the merged
+Dreamer kart and Purdue RTK world (`simulation/worlds/track_world.xml`). It derives
+a centerline from the surveyed edges and runs the shared pure-pursuit library
+for repeated laps. This explicitly uses ideal MuJoCo truth and a simulation-only
+proportional axle-torque speed loop; it is not the ROS estimator/controller/manager
+pipeline. Model parameters remain unvalidated for physical operation. The native
+process uses MuJoCo time and wall-clock pacing, publishes no ROS topics, and
+starts no hardware path. `tools/sim-docker up --headless` retains the original
+Docker ROS bridge fixture with `/clock`; Docker CLI commands still target only
+`workstation-local.yaml`. See [run instructions](../deploy/README.md).
+
+
+## Local Mac workstation simulation (2026-11-24)
+
+The user confirmed the real Jetson Orin Nano is on the kart. The current Docker
+work is exclusively a portable local workstation workflow, including other team
+members' Apple Silicon and Intel Macs. `tools/sim-docker up --headless` selects only
+`deploy/compose/workstation-local.yaml`: headless MuJoCo plus the ROS bridge in
+one native-architecture CPU container with localhost-only ROS. There is no
+connection to the Jetson or physical command path. Jetson live/remote-simulation
+configuration remains separate future integration work. See the
+[workstation runbook](../deploy/README.md) for setup, commands and scope.
+
+## Implemented simulation bridge (2026-11-24)
+
+The user requested a runnable simulation bridge and explicitly selected a
+separate simulation-only actuator input. `simulation/src/sim/runtime.py` now
+loads/steps/resets MuJoCo with a packaged synthetic test body. `sim_ros` publishes
+`/clock`, IMU and evaluation truth, and accepts bounded direct motor efforts on
+`sim/actuator_command` using `interfaces/msg/SimActuatorCommand`. These test-only
+commands are never published on `vehicle/command` and do not settle the physical
+actuator boundary. The demo is not a calibrated kart or a speed-controlled plant.
+
+Simulation bringup now launches the bridge with an explicit model/config; autonomy
+and hardware bringup remain guarded. GNSS, cameras, estimated state, production
+commands/status, the vehicle manager, kart geometry and physical integration are
+still pending. See [bridge runbook](../src/simulation/sim_ros/README.md) for commands,
+frames, QoS, simulation/wall timing, validity, pause/reset and verification limits.
+
+Recorded: 2026-10-21; updated: 2026-11-24. The finalized project design now uses
 a monorepo. Distinguish architecture decisions, unresolved hardware/version
 choices, and implemented/verified software.
 
@@ -17,7 +92,7 @@ choices, and implemented/verified software.
 | Jetson on kart runs autonomy/controls | Jetson Orin Nano Super Developer Kit |
 | Google Coral | Optional / undecided; user is unsure it is needed and has no identified workload |
 | JetPack 7.x | Planned; exact release not chosen |
-| TRAMPA VESC 75/300 MkIV | Planned motor controller; number and actuator roles unknown |
+| Drive motor controller | Two candidates listed in the [actuation inventory](physical-kart.md#actuation), selection pending |
 | Controls on workstation using simulation data | Required |
 | Controls on kart's Jetson using simulation data | Required; simulated commands return to MuJoCo |
 
@@ -49,11 +124,10 @@ and must not override the current root documents or prompt creation of another r
 
 ## Recommendations still requiring hardware choices
 
-A microcontroller supervisor between Jetson and VESCs remains recommended. Separate
-upstream/downstream CAN buses are a target option; USB serial is a bench option.
-MCU model, transport, command semantics, current/steering limits, watchdog durations,
-and physical stopping sequence remain unresolved. No GPIO/CAN wiring or motor
-configuration is finalized by this software architecture.
+The kart has an MCU. Its model, RTOS, CAN interface hardware, frame layout,
+bitrate and timing remain open. Define command semantics, low-level loop
+ownership, physical limits, watchdog durations and stopping behavior before
+live integration. The MCU-to-motor-controller links are a separate decision.
 
 ## Provisional version baseline
 
@@ -82,7 +156,7 @@ References checked during the discussion:
 - [Isaac ROS release notes](https://nvidia-isaac-ros.github.io/v/release-5.0/releases/index.html)
 - [JetPack downloads](https://developer.nvidia.com/embedded/jetpack/downloads)
 - [DepthAI ROS](https://docs.luxonis.com/software-v3/depthai/ros)
-- [Planned VESC model](https://trampaboards.com/vesc-75v-300a-mkiv--300-each-p-36236.html)
+- [Previously considered VESC model](https://trampaboards.com/vesc-75v-300a-mkiv--300-each-p-36236.html)
 - [VESC CAN protocol and timeout](https://github.com/vedderb/bldc/blob/master/documentation/comm_can.md)
 - [ROS clock design](https://design.ros2.org/articles/clock_and_time.html)
 
@@ -99,8 +173,8 @@ References checked during the discussion:
 5. What motors, gear ratios, encoders, steering mechanism, battery/BMS, and
    physical current/voltage limits apply?
 6. How will mechanical braking and an independent emergency stop be actuated?
-7. Which MCU and Jetson-to-MCU transport will be used? What is the final command
-   boundary and feedback contract?
+7. Which MCU, CAN configuration and feedback encoding will be used? What is
+   the command contract and which low-level loops will run on the MCU?
 8. What operating speeds, deadlines, sensor rates, and stopping requirements must
    be met? Determine timeout values from these requirements and measurements.
 9. Which workstation OS/architectures/GPUs must support the full stack?
@@ -112,6 +186,27 @@ Dependency setup, 2026-10-27: added MuJoCo 3.16.0 to the standalone simulator's
 Python dependencies and installed it in the existing repository-level environment.
 Import succeeded on macOS ARM64/Python 3.12, and the installed dependency check
 passed. ROS, container, physics, and rendering validation remain separate work.
+Control update, 2026-11-10: the first executable node landed. `control` now
+installs a `pure_pursuit_node` console script that tracks a pre-calculated
+route read from a CSV and publishes the selected lookahead point on
+`control/debug/lookahead` for inspection. It publishes no actuator command,
+because open question 7 below leaves the command boundary undecided, and it
+has no parameter defaults, because the kart is unmeasured; it refuses to start
+rather than run on plausible numbers. Decision logic lives in `control/
+algorithms/` and is covered by tests that need no ROS environment. CI does not
+run those tests yet. `geometry_msgs` was added to the external dependency
+allowlist in `tools/check_scaffold.py` so the debug path can be published.
+
+Control update, 2026-11-10: the first executable node landed. `control` now
+installs a `pure_pursuit_node` console script that tracks a pre-calculated
+route read from a CSV and publishes the selected lookahead point on
+`control/debug/lookahead` for inspection. It publishes no actuator command,
+because open question 7 below leaves the command boundary undecided, and it
+has no parameter defaults, because the kart is unmeasured; it refuses to start
+rather than run on plausible numbers. Decision logic lives in `control/
+algorithms/` and is covered by tests that need no ROS environment. CI does not
+run those tests yet. `geometry_msgs` was added to the external dependency
+allowlist in `tools/check_scaffold.py` so the debug path can be published.
 
 Layout update, 2026-10-27: the user requested removing the redundant standalone
 project directory beneath `simulation/`. Its `pyproject.toml`, assets, tests, and
@@ -128,7 +223,7 @@ without changing its runtime behavior or component boundaries.
 
 Hardware update, 2026-10-24: the user supplied a parts list and explicitly
 excluded its Logitech BRIO entry. The current inventory is in
-[hardware.md](hardware.md). This resolves the previously unknown Jetson and
+[physical kart](physical-kart.md). This resolves the previously unknown Jetson and
 sensor model names, but does not confirm installation or integration testing.
 
 Scaffold update, 2026-10-24: added the standalone `simulation` Python
@@ -143,9 +238,9 @@ Static dependency checks and Compose rendering checks pass. ROS/ament/colcon are
 not installed locally and the Docker daemon is unavailable, so ROS builds, launch
 execution, container builds, and runtime integration are not verified here.
 
-MuJoCo integration, shared message definitions, calibrated description, executable
-nodes, MCU firmware, and control integration remain unimplemented. All launch
-entry points fail explicitly before starting processes. Live mode exclusion,
+The MuJoCo bridge and simulation-only command message are implemented as described
+above. Production shared messages, calibrated description, MCU firmware and
+closed-loop autonomy integration remain unimplemented. Autonomy and hardware launch entry points still fail explicitly before starting processes. Live mode exclusion,
 readiness, arming, restart policy, and physical device mappings remain future work.
 No software candidate has been promoted to a validated release pin. License and
 maintainer metadata are explicit placeholders pending project-owner decisions.

@@ -1,7 +1,9 @@
 # hardware_bringup
 
-Physical sensors and MCU bridge launch. This ament_cmake package installs its launch/configuration files.
-It depends only on this service's ROS packages. The launch file exposes arguments
+The live hardware service uses this package to install launch files and
+configuration. It depends on `mcu_bridge` for planned MCU telemetry over CAN.
+Devices connected directly to the Jetson can use separate vendor drivers.
+The launch file exposes arguments
 through `ros2 launch hardware_bringup hardware.launch.py --show-args`.
 Execution currently raises an explicit scaffold error before starting any process.
 
