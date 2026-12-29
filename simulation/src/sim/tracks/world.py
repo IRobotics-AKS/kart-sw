@@ -14,6 +14,7 @@ Call update(model, data) every step to move sliding obstacles.
 """
 import math
 import pathlib
+import sys
 
 import mujoco
 import numpy as np
@@ -22,6 +23,8 @@ from . import meshes
 from .format import Track, yaw_quat
 
 KART = pathlib.Path(__file__).resolve().parents[3] / "models" / "dreamer" / "kart.xml"
+if not KART.is_file():
+    KART = pathlib.Path(sys.prefix) / "share/sim/models/dreamer/kart.xml"
 
 # Heights of the visual layers. The collision floor stays at z = 0 (hidden); the grass
 # you see is a separate plane 2 cm lower, so the asphalt never flickers against it.
